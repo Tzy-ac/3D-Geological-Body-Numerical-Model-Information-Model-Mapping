@@ -1,0 +1,421 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Scatter Plot</title>
+  <script src="https://cdn.plot.ly/plotly-latest.min.js"></script>
+  <style>
+    /* 设置body和html的高度为100% */
+    html, body {
+      height: 100%;
+      margin: 0;
+      padding: 0;
+      display: flex;
+      flex-direction: column;
+      font-family: Arial, sans-serif; /* 使用更现代的字体 */
+    }
+    /* 设置图表容器的高度和宽度为100% */
+    #scatter-plot {
+      flex: 1; /* 使图表容器占据剩余空间 */
+      width: 100%;
+      background-color: #f9f9f9; /* 设置背景颜色 */
+      border: 1px solid #ddd; /* 添加边框 */
+    }
+    #control-panel {
+      padding: 10px;
+      background-color: #f0f0f0;
+      text-align: center;
+      box-shadow: 0 2px 5px rgba(0, 0, 0, 0.1); /* 添加阴影效果 */
+    }
+    #error-message {
+      color: red;
+      text-align: center;
+    }
+    /* 按钮样式 */
+    button {
+      padding: 10px 15px;
+      margin: 5px;
+      border: none;
+      border-radius: 5px;
+      background-color: #007bff; /* 按钮背景颜色 */
+      color: white; /* 按钮文字颜色 */
+      cursor: pointer;
+      transition: background-color 0.3s, transform 0.2s; /* 添加过渡效果 */
+    }
+    button:hover {
+      background-color: #0056b3; /* 悬停时的背景颜色 */
+    }
+    button.selected {
+      background-color: #0056b3; /* 被选中时的背景颜色 */
+      transform: scale(1.05); /* 被选中时放大效果 */
+    }
+    /* 弹出窗口样式 */
+    .modal {
+      display: none; /* 默认隐藏 */
+      position: fixed;
+      z-index: 1;
+      left: 0;
+      top: 0;
+      width: 100%;
+      height: 100%;
+      overflow: auto;
+      background-color: rgb(0,0,0);
+      background-color: rgba(0,0,0,0.4);
+      padding-top: 60px;
+    }
+    .modal-content {
+      background-color: #fefefe;
+      margin: 1% auto;
+      padding: 20px;
+      border: 1px solid #888;
+      width: 60%;
+      border-radius: 8px; /* 圆角效果 */
+    }
+    .close {
+      color: #aaa;
+      float: right;
+      font-size: 28px;
+      font-weight: bold;
+    }
+    .close:hover,
+    .close:focus {
+      color: black;
+      text-decoration: none;
+      cursor: pointer;
+    }
+    .close-xoz {
+      color: #aaa;
+      float: right;
+      font-size: 28px;
+      font-weight: bold;
+    }
+    .close-xoz:hover,
+    .close-xoz:focus {
+      color: black;
+      text-decoration: none;
+      cursor: pointer;
+    }
+  </style>
+</head>
+<body>
+<div id="error-message"></div>
+<div id="control-panel">
+  <label for="opacity-slider">点的透明度:</label>
+  <input type="range" id="opacity-slider" min="0.1" max="1" step="0.1" value="1"><br><br>
+  <button id="add-plane">垂直剖切</button>
+  <button id="add-plane-xoz">水平剖切</button>
+  <button onclick="location.reload()">复原</button>
+  <button onclick="window.location.href='./flac数值模拟换流站_地层分离.html'">地层分离</button>
+  <button onclick="window.location.href='./index.html'">返回首页</button>
+</div>
+<div id="scatter-plot"></div>
+
+<!-- 弹出窗口 (XOY) -->
+<div id="myModal" class="modal">
+  <div class="modal-content">
+    <span class="close">&times;</span>
+    <h2>输入Z截距</h2>
+    <label for="z-intercept">Z截距:(请输入-40至0之间的数)</label>
+    <input type="number" id="z-intercept"><br><br>
+    <button id="create-plane">生成平面</button>
+  </div>
+</div>
+
+<!-- 弹出窗口 (XOZ) -->
+<div id="myModalXoz" class="modal">
+  <div class="modal-content">
+    <span class="close-xoz">&times;</span>
+    <h2>输入Y截距</h2>
+    <label for="y-intercept">Y截距:(请输入0至30之间的数)</label>
+    <input type="number" id="y-intercept"><br><br>
+    <button id="create-plane-xoz">生成平面</button>
+  </div>
+</div>
+
+<script>
+  let currentOpacity = 1; // 默认透明度
+  let plotData; // 存储散点图数据
+  let originalZ = []; // 存储原始Z坐标
+  let originalY = []; // 存储原始Y坐标
+  let x = []; // 存储X坐标
+  let y = []; // 存储Y坐标
+  let z = []; // 存储z坐标
+  let colors = []; // 存储颜色值
+  let cameraEye = { x: 1.5, y: 1.5, z: 1.5 }; // 初始camera.eye
+
+  // 颜色插值函数
+  function interpolateColor(value) {
+    const colorStops = [
+      { value: 0, color: '#022AFC' },   // 红色
+      { value: 0.25, color: '#01FBF4' }, // 青色
+      { value: 0.5, color: '#07D905' },  // 绿色
+      { value: 0.75, color: '#F8A401' }, // 黄色
+      { value: 1, color: '#FC1500' }     // 蓝色
+
+      // { value: 0.0, color: '#022AFC' },
+      // { value: 0.1, color: '#1A45F8' },
+      // { value: 0.2, color: '#3361F5' },
+      // { value: 0.3, color: '#4B7CF1' },
+      // { value: 0.4, color: '#6498EE' },
+      // { value: 0.5, color: '#07D905' },
+      // { value: 0.6, color: '#2FE401' },
+      // { value: 0.7, color: '#56F001' },
+      // { value: 0.8, color: '#7EFB00' },
+      // { value: 0.9, color: '#A5FF00' },
+      // { value: 1.0, color: '#FC1500' }
+    ];
+
+    if (value <= colorStops[0].value) return colorStops[0].color;
+    if (value >= colorStops[colorStops.length - 1].value) return colorStops[colorStops.length - 1].color;
+
+    for (let i = 0; i < colorStops.length - 1; i++) {
+      const start = colorStops[i];
+      const end = colorStops[i + 1];
+
+      if (value >= start.value && value <= end.value) {
+        const ratio = (value - start.value) / (end.value - start.value);
+        const startColor = hexToRgb(start.color);
+        const endColor = hexToRgb(end.color);
+        const interpolatedColor = {
+          r: Math.round(startColor.r + ratio * (endColor.r - startColor.r)),
+          g: Math.round(startColor.g + ratio * (endColor.g - startColor.g)),
+          b: Math.round(startColor.b + ratio * (endColor.b - startColor.b))
+        };
+        return `rgba(${interpolatedColor.r}, ${interpolatedColor.g}, ${interpolatedColor.b}, ${currentOpacity})`;
+      }
+    }
+  }
+
+  // 将十六进制颜色转换为RGB对象
+  function hexToRgb(hex) {
+    const bigint = parseInt(hex.slice(1), 16);
+    return {
+      r: (bigint >> 16) & 255,
+      g: (bigint >> 8) & 255,
+      b: bigint & 255
+    };
+  }
+
+  // 使用Promise.all加载多个JSON数据
+  Promise.all([
+    fetch('./json/flac坐标_pile1+2.json'),
+    fetch('./json/flac坐标土层1.json'),
+    fetch('./json/flac坐标土层2.json')
+    // fetch('./json/flac坐标土层3.json')
+  ])
+          .then(responses => {
+            if (!responses.every(response => response.ok)) {
+              throw new Error('Network response was not ok');
+            }
+            return Promise.all(responses.map(response => response.json()));
+          })
+          .then(dataArray => {
+            dataArray.forEach((data, index) => {
+              const coordinates = data.coordinates;
+
+              // 验证坐标数据
+              if (!Array.isArray(coordinates) || coordinates.length % 3 !== 0) {
+                throw new Error('Invalid coordinates data');
+              }
+
+              // 将一维数组转换为三维坐标点
+              for (let i = 0; i < coordinates.length; i += 3) {
+                x.push(coordinates[i]);
+                y.push(coordinates[i + 1]);
+                z.push(coordinates[i + 2]);
+                let yValue = coordinates[i + 1]; // 获取原始Y坐标
+                let zValue = coordinates[i + 2]; // 获取原始Z坐标
+
+                originalZ.push(zValue); // 存储调整后的Z坐标
+                originalY.push(yValue); // 存储原始Y坐标
+
+                // 假设颜色值在JSON中以"colors"字段提供，范围在0到1之间
+                const colorValue = data.colors[i / 3];
+                colors.push(colorValue); // 存储颜色值
+              }
+            });
+
+            var trace = {
+              x: x,
+              y: y,
+              z: originalZ,
+              mode: 'markers',
+              marker: {
+                size: 5,
+                color: colors.map(c => interpolateColor(c)), // 根据颜色值生成渐变色
+                opacity: currentOpacity, // 设置初始透明度
+              },
+              type: 'scatter3d'
+            };
+
+            plotData = [trace];
+
+            var layout = {
+              title: '', // 删除标题
+              scene: {
+                xaxis: {title: 'X轴', range: [Math.min(...x), Math.max(...x)]}, // 固定X轴范围
+                yaxis: {title: 'Y轴', range: [Math.min(...y), Math.max(...y)]}, // 固定Y轴范围
+                zaxis: {title: 'Z轴', range: [Math.min(...originalZ), Math.max(...originalZ)]}, // 固定Z轴范围
+                camera: {
+                  eye: cameraEye // 设置初始视角
+                }
+              },
+              autosize: true, // 自动调整大小
+              margin: {
+                l: 0, r: 0, b: 0, t: 0 // 去掉边距
+              }
+            };
+
+            Plotly.newPlot('scatter-plot', plotData, layout);
+
+            // 添加滑块事件监听器
+            document.getElementById('opacity-slider').addEventListener('input', function() {
+              currentOpacity = this.value; // 获取当前滑块值
+              updatePlotOpacity(currentOpacity); // 更新图表透明度
+            });
+
+            // 添加生成平面按钮事件监听器 (XOY)
+            document.getElementById('add-plane').addEventListener('click', function() {
+              document.getElementById('myModal').style.display = "block"; // 显示弹出窗口
+            });
+
+            // 添加生成平面按钮事件监听器 (XOZ)
+            document.getElementById('add-plane-xoz').addEventListener('click', function() {
+              document.getElementById('myModalXoz').style.display = "block"; // 显示弹出窗口
+            });
+
+            // 添加生成平面按钮事件监听器 (XOY)
+            document.getElementById('create-plane').addEventListener('click', function() {
+              const zIntercept = parseFloat(document.getElementById('z-intercept').value);
+              if (isNaN(zIntercept)) {
+                alert("请确保Z截距是有效的数字！");
+                return;
+              }
+
+              const suoyin = [];
+              originalZ.forEach((zValue, index) => {
+                if (zValue > zIntercept) {
+                  suoyin.push(index);
+                }
+              });
+
+              x = x.filter((_, index) => !suoyin.includes(index));
+              y = y.filter((_, index) => !suoyin.includes(index));
+              originalZ = originalZ.filter((_, index) => !suoyin.includes(index));
+              colors = colors.filter((_, index) => !suoyin.includes(index)); // 同步过滤颜色值
+
+              const newTrace = {
+                x: x,
+                y: y,
+                z: originalZ,
+                mode: 'markers',
+                marker: {
+                  size: 5,
+                  color: colors.map(c => interpolateColor(c)), // 根据颜色值生成渐变色
+                  opacity: currentOpacity,
+                },
+                type: 'scatter3d'
+              };
+
+              var newLayout = {
+                title: '',
+                scene: {
+                  xaxis:{title:'X轴',range:[Math.min(...x), Math.max(...x)]},
+                  yaxis:{title:'Y轴',range:[Math.min(...y), Math.max(...y)]},
+                  zaxis:{title:'Z轴',range:[Math.min(...originalZ), Math.max(...originalZ)]},
+                  camera:{
+                    eye:cameraEye
+                  }
+                },
+                autosize:true,
+                margin:{
+                  l :0,r :0,b :0,t :0
+                }
+              };
+
+              Plotly.newPlot('scatter-plot', [newTrace], newLayout);
+              document.getElementById('myModal').style.display = "none";
+            });
+
+            // 添加生成平面按钮事件监听器 (XOZ)
+            document.getElementById('create-plane-xoz').addEventListener('click', function() {
+              const yIntercept = parseFloat(document.getElementById('y-intercept').value);
+              if (isNaN(yIntercept)) {
+                alert("请确保Y截距是有效的数字！");
+                return;
+              }
+
+              const suoyin = [];
+              originalY.forEach((yValue, index) => {
+                if (yValue > yIntercept) {
+                  suoyin.push(index);
+                }
+              });
+
+              x = x.filter((_, index) => !suoyin.includes(index));
+              originalY = originalY.filter((_, index) => !suoyin.includes(index));
+              z = z.filter((_, index) => !suoyin.includes(index));
+              colors = colors.filter((_, index) => !suoyin.includes(index)); // 同步过滤颜色值
+
+              const newTrace = {
+                x:x,
+                y:y,
+                z:z,
+                mode:'markers',
+                marker:{
+                  size :5,
+                  color :colors.map(c => interpolateColor(c)),
+                  opacity :currentOpacity,
+                },
+                type :'scatter3d'
+              };
+
+              var newLayout = {
+                title:'',
+                scene:{
+                  xaxis:{title:'X轴',range:[Math.min(...x), Math.max(...x)]},
+                  yaxis:{title:'Y轴',range:[Math.min(...originalY), Math.max(...originalY)]},
+                  zaxis:{title:'Z轴',range:[Math.min(...z), Math.max(...z)]},
+                  camera:{
+                    eye:cameraEye
+                  }
+                },
+                autosize:true,
+                margin:{
+                  l :0,r :0,b :0,t :0
+                }
+              };
+
+              Plotly.newPlot('scatter-plot', [newTrace], newLayout);
+              document.getElementById('myModalXoz').style.display = "none";
+            });
+
+            // 添加关闭弹出窗口事件监听器 (XOY)
+            document.querySelector('.close').addEventListener('click', function() {
+              document.getElementById('myModal').style.display = "none";
+            });
+
+            // 添加关闭弹出窗口事件监听器 (XOZ)
+            document.querySelector('.close-xoz').addEventListener('click', function() {
+              document.getElementById('myModalXoz').style.display = "none";
+            });
+          })
+          .catch(error => {
+            console.error('There was a problem with the fetch operation:', error);
+            document.getElementById('error-message').innerText = 'Error loading data: ' + error.message;
+          });
+
+  function updatePlotOpacity(opacity) {
+    const update = {
+      'marker.opacity': opacity
+    };
+    Plotly.restyle('scatter-plot', update);
+  }
+
+  window.onresize = function() {
+    Plotly.Plots.resize('scatter-plot');
+  };
+</script>
+</body>
+</html>
